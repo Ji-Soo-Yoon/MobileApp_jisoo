@@ -1,0 +1,209 @@
+{
+    // Use IntelliSense to learn about possible attributes.
+    // Hover to view descriptions of existing attributes.
+    // For more information, visit: https://go.microsoft.com/fwlink/?linkid=830387
+    "version": "0.2.0",
+    "configurations": [
+
+        {
+            "name": "Debug",
+            "cwd": "devtools_jisoo",
+            "request": "launch",
+            "type": "dart"
+        },
+        {
+            "name": "Profile",
+            "cwd": "devtools_jisoo",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "profile"
+        },
+        {
+            "name": "Release",
+            "cwd": "devtools_jisoo",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "release"
+        },
+        {
+            "name": "expensetracker_jisoo",
+            "cwd": "expensetracker_jisoo",
+            "request": "launch",
+            "type": "dart"
+        },
+        {
+            "name": "expensetracker_jisoo (profile mode)",
+            "cwd": "expensetracker_jisoo",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "profile"
+        },
+        {
+            "name": "expensetracker_jisoo (release mode)",
+            "cwd": "expensetracker_jisoo",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "release"
+        },
+        {
+            "name": "first_app_of_jisoo",
+            "cwd": "first_app_of_jisoo",
+            "request": "launch",
+            "type": "dart"
+        },
+        {
+            "name": "first_app_of_jisoo (profile mode)",
+            "cwd": "first_app_of_jisoo",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "profile"
+        },
+        {
+            "name": "first_app_of_jisoo (release mode)",
+            "cwd": "first_app_of_jisoo",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "release"
+        },
+        {
+            "name": "flutter_sqlite_jisoo",
+            "cwd": "flutter_sqlite_jisoo",
+            "request": "launch",
+            "type": "dart"
+        },
+        {
+            "name": "flutter_sqlite_jisoo (profile mode)",
+            "cwd": "flutter_sqlite_jisoo",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "profile"
+        },
+        {
+            "name": "flutter_sqlite_jisoo (release mode)",
+            "cwd": "flutter_sqlite_jisoo",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "release"
+        },
+        {
+            "name": "flutter_tests_jisoo",
+            "cwd": "flutter_tests_jisoo",
+            "request": "launch",
+            "type": "dart"
+        },
+        {
+            "name": "flutter_tests_jisoo (profile mode)",
+            "cwd": "flutter_tests_jisoo",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "profile"
+        },
+        {
+            "name": "flutter_tests_jisoo (release mode)",
+            "cwd": "flutter_tests_jisoo",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "release"
+        },
+        {
+            "name": "go_route_jisoo",
+            "cwd": "go_route_jisoo",
+            "request": "launch",
+            "type": "dart"
+        },
+        {
+            "name": "go_route_jisoo (profile mode)",
+            "cwd": "go_route_jisoo",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "profile"
+        },
+        {
+            "name": "go_route_jisoo (release mode)",
+            "cwd": "go_route_jisoo",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "release"
+        },
+        {
+            "name": "jisoo_a4",
+            "cwd": "jisoo_a4",
+            "request": "launch",
+            "type": "dart"
+        },
+        {
+            "name": "jisoo_a4 (profile mode)",
+            "cwd": "jisoo_a4",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "profile"
+        },
+        {
+            "name": "jisoo_a4 (release mode)",
+            "cwd": "jisoo_a4",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "release"
+        },
+        {
+            "name": "jisoo_profile_app",
+            "cwd": "jisoo_profile_app",
+            "request": "launch",
+            "type": "dart"
+        },
+        {
+            "name": "jisoo_profile_app (profile mode)",
+            "cwd": "jisoo_profile_app",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "profile"
+        },
+        {
+            "name": "jisoo_profile_app (release mode)",
+            "cwd": "jisoo_profile_app",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "release"
+        },
+        {
+            "name": "lifecycle_app_jisoo",
+            "cwd": "lifecycle_app_jisoo",
+            "request": "launch",
+            "type": "dart"
+        },
+        {
+            "name": "lifecycle_app_jisoo (profile mode)",
+            "cwd": "lifecycle_app_jisoo",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "profile"
+        },
+        {
+            "name": "lifecycle_app_jisoo (release mode)",
+            "cwd": "lifecycle_app_jisoo",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "release"
+        },
+        {
+            "name": "rest_riverpod_jisoo",
+            "cwd": "rest_riverpod_jisoo",
+            "request": "launch",
+            "type": "dart"
+        },
+        {
+            "name": "rest_riverpod_jisoo (profile mode)",
+            "cwd": "rest_riverpod_jisoo",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "profile"
+        },
+        {
+            "name": "rest_riverpod_jisoo (release mode)",
+            "cwd": "rest_riverpod_jisoo",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "release"
+        }
+    ]
+}
