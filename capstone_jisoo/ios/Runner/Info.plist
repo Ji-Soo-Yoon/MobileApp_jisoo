@@ -66,5 +66,10 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>This app uses the camera to take photos of places.</string>
+
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>This app accesses photos to save interesting places.</string>
 </dict>
 </plist>

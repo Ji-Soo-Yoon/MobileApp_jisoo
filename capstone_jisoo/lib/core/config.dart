@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../users/repository.dart';
 
 import '../users/screens.dart';
+import '../photos/screens.dart';
 
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
@@ -65,6 +66,17 @@ class HomeScreen extends ConsumerWidget {
               child: const Text('Change Password'),
             ),
 
+            const SizedBox(height: 10),
+
+            ElevatedButton(
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (context) => const PhotoScreen()),
+                );
+              },
+              child: const Text('My Photos'),
+            ),
             const SizedBox(height: 10),
           ],
         ),
