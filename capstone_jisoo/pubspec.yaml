@@ -1,3 +1,4 @@
+
 name: capstone_jisoo
 description: "A new Flutter project."
 publish_to: 'none'
@@ -15,11 +16,11 @@ dependencies:
 
   firebase_core: ^4.0.0
   firebase_auth: ^6.0.0
-  cloud_firestore: ^6.0.0
+  cloud_firestore: ^6.10.2
 
   go_router: ^16.0.0
 
-  sqflite: ^2.4.2
+  sqflite: ^2.4.6
   path: ^1.9.1
 
   flutter_map: ^8.2.1
@@ -31,6 +32,11 @@ dependencies:
 
   intl: ^0.20.2
   path_provider: ^2.1.6
+  connectivity_plus: ^7.3.1
+
+  # Event reminder notifications
+  flutter_local_notifications: 19.5.0
+  timezone: ^0.10.0
 
 dev_dependencies:
   flutter_test:

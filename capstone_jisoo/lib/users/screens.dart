@@ -180,6 +180,8 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                     MaterialPageRoute(builder: (context) => const HomeScreen()),
                   );
                 } catch (e) {
+                  if (!context.mounted) return;
+
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(content: Text('Registration Error: $e')),
                   );
@@ -329,9 +331,7 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
             ElevatedButton(
               onPressed: () async {
                 final currentPassword = currentPasswordController.text;
-
                 final newPassword = newPasswordController.text;
-
                 final confirmPassword = confirmPasswordController.text;
 
                 if (currentPassword.isEmpty ||
