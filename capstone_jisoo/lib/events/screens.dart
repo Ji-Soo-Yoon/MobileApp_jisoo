@@ -1,4 +1,9 @@
 import 'dart:math';
+import 'dart:async';
+
+import 'package:firebase_auth/firebase_auth.dart';
+
+import '../core/local_storage.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +12,12 @@ import 'package:intl/intl.dart';
 import 'models.dart';
 import 'repository.dart';
 import 'widgets.dart';
+
+import 'package:go_router/go_router.dart';
+
+import '../core/routes.dart';
+import '../core/config.dart' show AppConfig;
+import '../core/widgets.dart' show AppScaffold, ResponsiveContent;
 
 // Add event screen.
 class AddEventScreen extends StatelessWidget {
@@ -59,12 +70,120 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
   bool _isSaving = false;
 
   String? _eventId;
+  final _storage = LocalStorage();
+  String? _draftUserId;
+  bool _restoringDraft = true;
+  bool _discardingDraft = false;
+  Future<void> _draftWrites = Future<void>.value();
+
+  String get _draftKey => widget.existingEvent == null
+      ? 'new_event'
+      : 'edit_event_${widget.existingEvent!.eventId}';
+
+  bool get _sameSession =>
+      _draftUserId != null &&
+      FirebaseAuth.instance.currentUser?.uid == _draftUserId;
+
+  int? _minutes(TimeOfDay? time) =>
+      time == null ? null : time.hour * 60 + time.minute;
+
+  TimeOfDay? _decodeTime(Object? value) =>
+      value is int && value >= 0 && value < 1440
+      ? TimeOfDay(hour: value ~/ 60, minute: value % 60)
+      : null;
+
+  DateTime? _decodeDate(Object? value) =>
+      value is String ? DateTime.tryParse(value) : null;
+
+  Future<void> _restoreDraft() async {
+    try {
+      if (!_sameSession) return;
+      final draft = await _storage.getDraft(_draftKey);
+      if (!mounted || !_sameSession || draft == null) return;
+      setState(() {
+        _titleController.text = draft['title'] as String? ?? '';
+        _locationController.text = draft['location'] as String? ?? '';
+        final type = draft['type'];
+        if (type is String &&
+            ['event', 'appointment', 'deadline'].contains(type)) {
+          _eventType = type;
+        }
+        _selectedDate = _decodeDate(draft['date']);
+        _selectedTime = _decodeTime(draft['time']);
+        _reminderEnabled = draft['reminderEnabled'] == true;
+        _reminderDate = _decodeDate(draft['reminderDate']);
+        _reminderTime = _decodeTime(draft['reminderTime']);
+        _eventId ??= draft['eventId'] as String?;
+      });
+    } catch (error) {
+      debugPrint('[Draft] Restore failed: $error');
+    } finally {
+      if (mounted) setState(() => _restoringDraft = false);
+    }
+  }
+
+  void _queueDraft() {
+    if (_restoringDraft || _discardingDraft || _isSaving || !_sameSession) {
+      return;
+    }
+    final data = <String, dynamic>{
+      'title': _titleController.text,
+      'location': _locationController.text,
+      'type': _eventType,
+      'date': _selectedDate?.toIso8601String(),
+      'time': _minutes(_selectedTime),
+      'reminderEnabled': _reminderEnabled,
+      'reminderDate': _reminderDate?.toIso8601String(),
+      'reminderTime': _minutes(_reminderTime),
+      'eventId': _eventId,
+    };
+    _draftWrites = _draftWrites.then((_) async {
+      if (!_sameSession || _discardingDraft) return;
+      try {
+        await _storage.saveDraft(_draftKey, data);
+      } catch (error) {
+        debugPrint('[Draft] Save failed: $error');
+      }
+    });
+  }
+
+  void _changeDraft(VoidCallback change) {
+    setState(change);
+    _queueDraft();
+  }
+
+  Future<void> _deleteDraft() async {
+    _discardingDraft = true;
+    await _draftWrites;
+    if (_sameSession) await _storage.deleteDraft(_draftKey);
+  }
+
+  Future<void> _cancelForm() async {
+    if (_isSaving || _discardingDraft) return;
+    setState(() => _isSaving = true);
+    try {
+      await _deleteDraft();
+      if (!mounted || !_sameSession) return;
+      setState(() => _isSaving = false);
+      if (context.canPop()) {
+        context.pop();
+      } else {
+        context.go(AppRoutes.home);
+      }
+    } catch (error) {
+      _discardingDraft = false;
+      _showMessage('Unable to discard draft: $error');
+    } finally {
+      if (mounted && _isSaving) setState(() => _isSaving = false);
+    }
+  }
 
   bool get _isEditing => widget.existingEvent != null;
 
   @override
   void initState() {
     super.initState();
+    _draftUserId = FirebaseAuth.instance.currentUser?.uid;
 
     final event = widget.existingEvent;
 
@@ -92,10 +211,15 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
         _reminderTime = TimeOfDay.fromDateTime(reminder);
       }
     }
+    _titleController.addListener(_queueDraft);
+    _locationController.addListener(_queueDraft);
+    unawaited(_restoreDraft());
   }
 
   @override
   void dispose() {
+    _titleController.removeListener(_queueDraft);
+    _locationController.removeListener(_queueDraft);
     _titleController.dispose();
     _locationController.dispose();
 
@@ -150,7 +274,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
 
     if (!mounted || date == null) return;
 
-    setState(() {
+    _changeDraft(() {
       _selectedDate = date;
     });
   }
@@ -163,7 +287,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
 
     if (!mounted || time == null) return;
 
-    setState(() {
+    _changeDraft(() {
       _selectedTime = time;
     });
   }
@@ -173,7 +297,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
 
     if (!mounted || date == null) return;
 
-    setState(() {
+    _changeDraft(() {
       _reminderDate = date;
     });
   }
@@ -186,7 +310,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
 
     if (!mounted || time == null) return;
 
-    setState(() {
+    _changeDraft(() {
       _reminderTime = time;
     });
   }
@@ -197,7 +321,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
 
   // Create or update an event.
   Future<void> _saveEvent() async {
-    if (_isSaving) return;
+    if (_isSaving || _restoringDraft || !_sameSession) return;
 
     if (!_formKey.currentState!.validate()) {
       return;
@@ -330,6 +454,13 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
 
       if (!mounted) return;
 
+      if (!_sameSession) return;
+      try {
+        await _deleteDraft();
+      } catch (error) {
+        debugPrint('[Draft] Cleanup failed after event save: $error');
+      }
+      if (!mounted || !_sameSession) return;
       final String message;
 
       if (_isEditing) {
@@ -346,7 +477,11 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
         _isSaving = false;
       });
 
-      Navigator.pop(context, message);
+      if (context.canPop()) {
+        context.pop(message);
+      } else {
+        context.go(AppRoutes.home);
+      }
     } catch (error) {
       if (!mounted) return;
 
@@ -366,176 +501,232 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
 
     return PopScope(
       canPop: !_isSaving,
-      child: Scaffold(
-        appBar: AppBar(title: Text(_isEditing ? 'Edit Event' : 'Add Event')),
+      child: AppScaffold(
+        title: 'Reminder App',
 
-        body: SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
-            child: Form(
-              key: _formKey,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  TextFormField(
-                    controller: _titleController,
-                    enabled: !_isSaving,
-                    decoration: const InputDecoration(
-                      labelText: 'Title',
-                      hintText: 'Enter event title',
-                      border: OutlineInputBorder(),
-                    ),
-                    validator: (value) {
-                      if (value == null || value.trim().isEmpty) {
-                        return 'Please enter a title';
-                      }
+        body: _restoringDraft
+            ? const Center(child: CircularProgressIndicator())
+            : ResponsiveContent(
+                child: Padding(
+                  padding: const EdgeInsets.all(0),
+                  child: Form(
+                    key: _formKey,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          _isEditing ? 'Edit Event' : 'Create Event',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.headlineSmall,
+                        ),
+                        const SizedBox(height: 20),
+                        TextFormField(
+                          controller: _titleController,
+                          enabled: !_isSaving,
+                          decoration: const InputDecoration(
+                            labelText: 'Title',
+                            hintText: 'Enter event title',
+                            border: OutlineInputBorder(),
+                          ),
+                          validator: (value) {
+                            if (value == null || value.trim().isEmpty) {
+                              return 'Please enter a title';
+                            }
 
-                      return null;
-                    },
-                  ),
-
-                  const SizedBox(height: 16),
-
-                  DropdownButtonFormField<String>(
-                    initialValue: _eventType,
-                    decoration: const InputDecoration(
-                      labelText: 'Type',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 'event', child: Text('Event')),
-                      DropdownMenuItem(
-                        value: 'appointment',
-                        child: Text('Appointment'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'deadline',
-                        child: Text('Deadline'),
-                      ),
-                    ],
-                    onChanged: _isSaving
-                        ? null
-                        : (value) {
-                            if (value == null) return;
-
-                            setState(() {
-                              _eventType = value;
-                            });
+                            return null;
                           },
-                  ),
+                        ),
 
-                  const SizedBox(height: 16),
+                        const SizedBox(height: 16),
 
-                  TextFormField(
-                    controller: _locationController,
-                    enabled: !_isSaving,
-                    keyboardType: TextInputType.streetAddress,
-                    maxLines: 2,
-                    decoration: const InputDecoration(
-                      labelText: 'Location',
-                      hintText: 'Enter full street address',
-                      border: OutlineInputBorder(),
-                      suffixIcon: Icon(Icons.location_on),
-                    ),
-                    validator: (value) {
-                      if (value == null || value.trim().isEmpty) {
-                        return 'Please enter a location';
-                      }
+                        const Text('Type'),
+                        Wrap(
+                          children: [
+                            for (final type in [
+                              'event',
+                              'appointment',
+                              'deadline',
+                            ])
+                              ChoiceChip(
+                                label: Text(eventTypeLabel(type)),
+                                selected: _eventType == type,
+                                onSelected: _isSaving
+                                    ? null
+                                    : (_) =>
+                                          _changeDraft(() => _eventType = type),
+                              ),
+                          ],
+                        ),
 
-                      return null;
-                    },
-                  ),
+                        const SizedBox(height: 16),
 
-                  const SizedBox(height: 16),
+                        EventDateTimeField(
+                          label: 'Event Date',
+                          value: _selectedDate == null
+                              ? 'Select date'
+                              : dateFormat.format(_selectedDate!),
+                          icon: Icons.calendar_today,
+                          onTap: _isSaving ? null : _selectDate,
+                        ),
 
-                  EventDateTimeField(
-                    label: 'Event Date',
-                    value: _selectedDate == null
-                        ? 'Select date'
-                        : dateFormat.format(_selectedDate!),
-                    icon: Icons.calendar_today,
-                    onTap: _isSaving ? null : _selectDate,
-                  ),
+                        const SizedBox(height: 16),
 
-                  const SizedBox(height: 16),
+                        EventDateTimeField(
+                          label: 'Event Time',
+                          value: _selectedTime == null
+                              ? 'Select time'
+                              : _selectedTime!.format(context),
+                          icon: Icons.access_time,
+                          onTap: _isSaving ? null : _selectTime,
+                        ),
 
-                  EventDateTimeField(
-                    label: 'Event Time',
-                    value: _selectedTime == null
-                        ? 'Select time'
-                        : _selectedTime!.format(context),
-                    icon: Icons.access_time,
-                    onTap: _isSaving ? null : _selectTime,
-                  ),
+                        const SizedBox(height: 16),
 
-                  const SizedBox(height: 16),
+                        TextFormField(
+                          controller: _locationController,
+                          enabled: !_isSaving,
+                          keyboardType: TextInputType.streetAddress,
+                          maxLines: 2,
+                          decoration: const InputDecoration(
+                            labelText: 'Location',
+                            hintText: 'Enter full street address',
+                            border: OutlineInputBorder(),
+                            suffixIcon: Icon(Icons.location_on),
+                          ),
+                          validator: (value) {
+                            if (value == null || value.trim().isEmpty) {
+                              return 'Please enter a location';
+                            }
 
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Set Reminder'),
-                    value: _reminderEnabled,
-                    onChanged: _isSaving
-                        ? null
-                        : (value) {
-                            setState(() {
-                              _reminderEnabled = value;
-
-                              if (!value) {
-                                _reminderDate = null;
-                                _reminderTime = null;
-                              }
-                            });
+                            return null;
                           },
-                  ),
+                        ),
 
-                  if (_reminderEnabled) ...[
-                    const SizedBox(height: 12),
+                        const SizedBox(height: 16),
 
-                    EventDateTimeField(
-                      label: 'Reminder Date',
-                      value: _reminderDate == null
-                          ? 'Select reminder date'
-                          : dateFormat.format(_reminderDate!),
-                      icon: Icons.calendar_today,
-                      onTap: _isSaving ? null : _selectReminderDate,
+                        DropdownButtonFormField<int>(
+                          decoration: const InputDecoration(
+                            labelText: 'Reminder preset',
+                          ),
+                          items: const [
+                            DropdownMenuItem(value: 0, child: Text('None')),
+                            DropdownMenuItem(
+                              value: AppConfig.defaultReminderMinutes,
+                              child: Text('30 minutes before'),
+                            ),
+                            DropdownMenuItem(
+                              value: 60,
+                              child: Text('1 hour before'),
+                            ),
+                            DropdownMenuItem(
+                              value: 1440,
+                              child: Text('1 day before'),
+                            ),
+                          ],
+                          onChanged: _isSaving
+                              ? null
+                              : (minutes) {
+                                  if (minutes == null) return;
+                                  if (minutes == 0) {
+                                    _changeDraft(() {
+                                      _reminderEnabled = false;
+                                      _reminderDate = null;
+                                      _reminderTime = null;
+                                    });
+                                    return;
+                                  }
+                                  if (_selectedDate == null ||
+                                      _selectedTime == null) {
+                                    _showMessage(
+                                      'Select event date and time first.',
+                                    );
+                                    return;
+                                  }
+                                  final reminder = _combineDateTime(
+                                    _selectedDate!,
+                                    _selectedTime!,
+                                  ).subtract(Duration(minutes: minutes));
+                                  _changeDraft(() {
+                                    _reminderEnabled = true;
+                                    _reminderDate = DateUtils.dateOnly(
+                                      reminder,
+                                    );
+                                    _reminderTime = TimeOfDay.fromDateTime(
+                                      reminder,
+                                    );
+                                  });
+                                },
+                        ),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Set Reminder'),
+                          value: _reminderEnabled,
+                          onChanged: _isSaving
+                              ? null
+                              : (value) {
+                                  _changeDraft(() {
+                                    _reminderEnabled = value;
+
+                                    if (!value) {
+                                      _reminderDate = null;
+                                      _reminderTime = null;
+                                    }
+                                  });
+                                },
+                        ),
+
+                        if (_reminderEnabled) ...[
+                          const SizedBox(height: 12),
+
+                          EventDateTimeField(
+                            label: 'Reminder Date',
+                            value: _reminderDate == null
+                                ? 'Select reminder date'
+                                : dateFormat.format(_reminderDate!),
+                            icon: Icons.calendar_today,
+                            onTap: _isSaving ? null : _selectReminderDate,
+                          ),
+
+                          const SizedBox(height: 16),
+
+                          EventDateTimeField(
+                            label: 'Reminder Time',
+                            value: _reminderTime == null
+                                ? 'Select reminder time'
+                                : _reminderTime!.format(context),
+                            icon: Icons.notifications,
+                            onTap: _isSaving ? null : _selectReminderTime,
+                          ),
+                        ],
+
+                        const SizedBox(height: 24),
+
+                        ElevatedButton(
+                          onPressed: _isSaving ? null : _saveEvent,
+                          child: _isSaving
+                              ? const SizedBox(
+                                  height: 22,
+                                  width: 22,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : Text(
+                                  _isEditing ? 'Update Event' : 'Save Event',
+                                ),
+                        ),
+
+                        const SizedBox(height: 10),
+
+                        OutlinedButton(
+                          onPressed: _isSaving ? null : _cancelForm,
+                          child: const Text('Cancel'),
+                        ),
+                      ],
                     ),
-
-                    const SizedBox(height: 16),
-
-                    EventDateTimeField(
-                      label: 'Reminder Time',
-                      value: _reminderTime == null
-                          ? 'Select reminder time'
-                          : _reminderTime!.format(context),
-                      icon: Icons.notifications,
-                      onTap: _isSaving ? null : _selectReminderTime,
-                    ),
-                  ],
-
-                  const SizedBox(height: 24),
-
-                  ElevatedButton(
-                    onPressed: _isSaving ? null : _saveEvent,
-                    child: _isSaving
-                        ? const SizedBox(
-                            height: 22,
-                            width: 22,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : Text(_isEditing ? 'Update Event' : 'Save Event'),
                   ),
-
-                  const SizedBox(height: 10),
-
-                  OutlinedButton(
-                    onPressed: _isSaving ? null : () => Navigator.pop(context),
-                    child: const Text('Cancel'),
-                  ),
-                ],
+                ),
               ),
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -561,10 +752,7 @@ class _EventListScreenState extends ConsumerState<EventListScreen> {
 
   // Open the add event screen.
   Future<void> _openAddEvent() async {
-    final message = await Navigator.push<String>(
-      context,
-      MaterialPageRoute(builder: (context) => const AddEventScreen()),
-    );
+    final message = await context.push<String>(AppRoutes.addEvent);
 
     if (!mounted) return;
 
@@ -575,11 +763,8 @@ class _EventListScreenState extends ConsumerState<EventListScreen> {
 
   // Open the event detail screen.
   Future<void> _openEventDetails(Event event) async {
-    final message = await Navigator.push<String>(
-      context,
-      MaterialPageRoute(
-        builder: (context) => EventDetailScreen(eventId: event.eventId),
-      ),
+    final message = await context.push<String>(
+      '${AppRoutes.eventDetail}/${Uri.encodeComponent(event.eventId)}',
     );
     if (!mounted) return;
     if (message != null) _showMessage(message);
@@ -587,9 +772,9 @@ class _EventListScreenState extends ConsumerState<EventListScreen> {
 
   // Open the edit event screen.
   Future<void> _openEditEvent(Event event) async {
-    final message = await Navigator.push<String>(
-      context,
-      MaterialPageRoute(builder: (context) => EditEventScreen(event: event)),
+    final message = await context.push<String>(
+      AppRoutes.editEvent,
+      extra: event,
     );
 
     if (!mounted) return;
@@ -714,17 +899,15 @@ class _EventListScreenState extends ConsumerState<EventListScreen> {
 
     return PopScope(
       canPop: !_isBusy,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('My Events'),
-          actions: [
-            IconButton(
-              onPressed: _isBusy ? null : _refreshEvents,
-              icon: const Icon(Icons.refresh),
-              tooltip: 'Refresh Events',
-            ),
-          ],
-        ),
+      child: AppScaffold(
+        title: 'My Events',
+        actions: [
+          IconButton(
+            onPressed: _isBusy ? null : _refreshEvents,
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Refresh Events',
+          ),
+        ],
 
         body: userId == null
             ? const Center(child: Text('Please log in first.'))
@@ -774,24 +957,33 @@ class _EventListScreenState extends ConsumerState<EventListScreen> {
 
                   return RefreshIndicator(
                     onRefresh: _refreshEvents,
-                    child: ListView.builder(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
-                      itemCount: sortedEvents.length,
-                      itemBuilder: (context, index) {
-                        final event = sortedEvents[index];
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 800),
+                        child: ListView.builder(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
+                          itemCount: sortedEvents.length,
+                          itemBuilder: (context, index) {
+                            final event = sortedEvents[index];
 
-                        return EventCard(
-                          key: ValueKey(event.eventId),
-                          event: event,
-                          pendingSync: pendingIds.contains(event.eventId),
-                          onTap: _isBusy
-                              ? null
-                              : () => _openEventDetails(event),
-                          onEdit: _isBusy ? null : () => _openEditEvent(event),
-                          onDelete: _isBusy ? null : () => _deleteEvent(event),
-                        );
-                      },
+                            return EventCard(
+                              key: ValueKey(event.eventId),
+                              event: event,
+                              pendingSync: pendingIds.contains(event.eventId),
+                              onTap: _isBusy
+                                  ? null
+                                  : () => _openEventDetails(event),
+                              onEdit: _isBusy
+                                  ? null
+                                  : () => _openEditEvent(event),
+                              onDelete: _isBusy
+                                  ? null
+                                  : () => _deleteEvent(event),
+                            );
+                          },
+                        ),
+                      ),
                     ),
                   );
                 },
@@ -830,9 +1022,9 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
 
   Future<void> _edit(Event event) async {
     if (_isBusy || ref.read(eventUserIdProvider) != event.userId) return;
-    final message = await Navigator.push<String>(
-      context,
-      MaterialPageRoute(builder: (_) => EditEventScreen(event: event)),
+    final message = await context.push<String>(
+      AppRoutes.editEvent,
+      extra: event,
     );
     if (!mounted) return;
     if (message != null) {
@@ -890,12 +1082,15 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
       }
       final waiting = pending.any((op) => op['eventId'] == event.eventId);
       setState(() => _isBusy = false);
-      Navigator.pop(
-        context,
-        waiting
-            ? 'Event deleted locally. Waiting for synchronization.'
-            : 'Event deleted successfully!',
-      );
+      if (context.canPop()) {
+        context.pop(
+          waiting
+              ? 'Event deleted locally. Waiting for synchronization.'
+              : 'Event deleted successfully!',
+        );
+      } else {
+        context.go(AppRoutes.events);
+      }
     } catch (error) {
       if (mounted) _showMessage('Unable to complete event deletion: $error');
     } finally {
@@ -914,22 +1109,20 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
 
     return PopScope(
       canPop: !_isBusy,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('Event Details'),
-          actions: [
-            IconButton(
-              tooltip: 'Refresh Event',
-              onPressed: _isBusy
-                  ? null
-                  : () {
-                      ref.invalidate(eventDetailProvider(widget.eventId));
-                      ref.invalidate(eventPendingProvider);
-                    },
-              icon: const Icon(Icons.refresh),
-            ),
-          ],
-        ),
+      child: AppScaffold(
+        title: 'Event Details',
+        actions: [
+          IconButton(
+            tooltip: 'Refresh Event',
+            onPressed: _isBusy
+                ? null
+                : () {
+                    ref.invalidate(eventDetailProvider(widget.eventId));
+                    ref.invalidate(eventPendingProvider);
+                  },
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
         body: _isBusy
             ? const Center(child: CircularProgressIndicator())
             : userId == null
@@ -1073,11 +1266,8 @@ class _WeeklyCalendarScreenState extends ConsumerState<WeeklyCalendarScreen> {
     }
   }
 
-  Future<void> _open(Widget screen) async {
-    final message = await Navigator.push<String>(
-      context,
-      MaterialPageRoute(builder: (_) => screen),
-    );
+  Future<void> _open(String route) async {
+    final message = await context.push<String>(route);
     if (!mounted) return;
     if (message != null) {
       ScaffoldMessenger.of(context)
@@ -1093,17 +1283,15 @@ class _WeeklyCalendarScreenState extends ConsumerState<WeeklyCalendarScreen> {
     final days = List.generate(7, (i) => _shift(_monday, i));
     final today = DateUtils.dateOnly(DateTime.now());
     final range = DateFormat('MMM d, yyyy');
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Weekly Calendar'),
-        actions: [
-          IconButton(
-            onPressed: userId == null ? null : _refresh,
-            icon: const Icon(Icons.refresh),
-            tooltip: 'Refresh Events',
-          ),
-        ],
-      ),
+    return AppScaffold(
+      title: 'Weekly Calendar',
+      actions: [
+        IconButton(
+          onPressed: userId == null ? null : _refresh,
+          icon: const Icon(Icons.refresh),
+          tooltip: 'Refresh Events',
+        ),
+      ],
       body: userId == null
           ? const Center(child: Text('Please log in first.'))
           : events.when(
@@ -1217,7 +1405,7 @@ class _WeeklyCalendarScreenState extends ConsumerState<WeeklyCalendarScreen> {
                             statusUnknown:
                                 pending.isLoading || pending.hasError,
                             onTap: () => _open(
-                              EventDetailScreen(eventId: event.eventId),
+                              '${AppRoutes.eventDetail}/${Uri.encodeComponent(event.eventId)}',
                             ),
                           ),
                       ],
@@ -1229,7 +1417,7 @@ class _WeeklyCalendarScreenState extends ConsumerState<WeeklyCalendarScreen> {
       floatingActionButton: userId == null
           ? null
           : FloatingActionButton.extended(
-              onPressed: () => _open(const AddEventScreen()),
+              onPressed: () => _open(AppRoutes.addEvent),
               icon: const Icon(Icons.add),
               label: const Text('Add Event'),
             ),

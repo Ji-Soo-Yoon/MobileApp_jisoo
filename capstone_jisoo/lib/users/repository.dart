@@ -3,14 +3,35 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
 import 'services.dart';
+
+import '../core/local_storage.dart';
+
 import '../events/services.dart';
 import '../events/notification_service.dart';
+import '../events/repository.dart';
+import '../maps/repository.dart';
 
+// Authentication repository provider.
 final authRepositoryProvider = Provider<AuthRepository>((ref) {
-  return AuthRepository();
+  return AuthRepository(
+    onSessionCleared: () {
+      // Clear temporary event-related provider states.
+      ref.invalidate(eventListProvider);
+      ref.invalidate(eventDetailProvider);
+      ref.invalidate(eventPendingProvider);
+
+      // Clear temporary map-related provider states.
+      ref.invalidate(mapStateProvider);
+      ref.invalidate(mapRepositoryProvider);
+    },
+  );
 });
 
 class AuthRepository {
+  final VoidCallback? onSessionCleared;
+
+  AuthRepository({this.onSessionCleared});
+
   final AuthService _authService = AuthService();
 
   final FirebaseAuth _auth = FirebaseAuth.instance;
@@ -18,6 +39,10 @@ class AuthRepository {
   final EventAutoSyncService _autoSync = EventAutoSyncService();
 
   final NotificationService _notifications = NotificationService();
+
+  final LocalStorage _localStorage = LocalStorage();
+
+  bool _isLoggingOut = false;
 
   // Start automatic synchronization.
   Future<void> _startEventAutoSync() async {
@@ -55,11 +80,39 @@ class AuthRepository {
     }
   }
 
+  // Clear temporary Riverpod session information.
+  void _clearTemporarySession() {
+    onSessionCleared?.call();
+
+    debugPrint('[Session] Temporary provider states cleared.');
+  }
+
+  // Clear temporary SQLite session information.
+  Future<void> _clearLocalSession() async {
+    if (_auth.currentUser == null) {
+      return;
+    }
+
+    await _localStorage.clearTemporarySession();
+
+    debugPrint('[LocalStorage] Temporary drafts cleared.');
+    debugPrint('[LocalStorage] Temporary reminder cache cleared.');
+  }
+
   // Login and start automatic synchronization.
   Future<void> login(String email, String password) async {
+    if (_isLoggingOut || _localStorage.isSessionClosing) {
+      throw StateError('Logout is currently in progress.');
+    }
+
     await _autoSync.stopAutoSync();
 
-    await _authService.login(email, password);
+    try {
+      await _authService.login(email, password);
+    } catch (error) {
+      await _startEventAutoSync();
+      rethrow;
+    }
 
     await _startEventAutoSync();
 
@@ -68,34 +121,88 @@ class AuthRepository {
 
   // Register and start automatic synchronization.
   Future<void> register(String email, String password) async {
+    if (_isLoggingOut || _localStorage.isSessionClosing) {
+      throw StateError('Logout is currently in progress.');
+    }
+
     await _autoSync.stopAutoSync();
 
-    await _authService.register(email, password);
+    try {
+      await _authService.register(email, password);
+    } catch (error) {
+      await _startEventAutoSync();
+      rethrow;
+    }
 
     await _startEventAutoSync();
 
     await _restoreNotifications();
   }
 
-  // Stop synchronization and cancel reminders during logout.
+  // Stop synchronization and clear the current session.
   Future<void> logout() async {
-    await _autoSync.stopAutoSync();
+    // Prevent duplicate logout operations.
+    if (_isLoggingOut) {
+      throw StateError('Logout is already in progress.');
+    }
 
-    debugPrint('[AutoSync] Stopped before logout.');
+    _isLoggingOut = true;
+
+    // Block new SQLite operations immediately.
+    _localStorage.beginSessionCleanup();
+
+    debugPrint('[Session] Session cleanup started.');
 
     try {
+      // Stop automatic synchronization.
+      await _autoSync.stopAutoSync();
+
+      debugPrint('[AutoSync] Stopped before logout.');
+
+      // Cancel scheduled notifications.
+      await _notifications.cancelAll();
+
+      // Wait for previous SQLite operations and
+      // delete temporary session information.
+      await _clearLocalSession();
+
+      // Sign out from Firebase.
       await _authService.logout();
 
+      // Cancel any remaining notification operations.
       await _notifications.cancelAll();
+
+      // Clear temporary Riverpod provider states.
+      _clearTemporarySession();
 
       debugPrint('[Auth] Logout successful.');
     } catch (error) {
-      // Restore services if logout fails.
-      await _startEventAutoSync();
+      debugPrint('[Auth] Logout failed: $error');
 
-      await _restoreNotifications();
+      // Release the session lock before restoring services.
+      if (_localStorage.isSessionClosing) {
+        _localStorage.endSessionCleanup();
+      }
+
+      // Restore services if the user is still authenticated.
+      if (_auth.currentUser != null) {
+        await _startEventAutoSync();
+
+        await _restoreNotifications();
+      } else {
+        _clearTemporarySession();
+      }
 
       rethrow;
+    } finally {
+      // Always release the session cleanup lock.
+      if (_localStorage.isSessionClosing) {
+        _localStorage.endSessionCleanup();
+      }
+
+      _isLoggingOut = false;
+
+      debugPrint('[Session] Session cleanup finished.');
     }
   }
 
@@ -109,6 +216,10 @@ class AuthRepository {
     String currentPassword,
     String newPassword,
   ) async {
+    if (_isLoggingOut || _localStorage.isSessionClosing) {
+      throw StateError('Logout is currently in progress.');
+    }
+
     await _authService.changePassword(currentPassword, newPassword);
   }
 }

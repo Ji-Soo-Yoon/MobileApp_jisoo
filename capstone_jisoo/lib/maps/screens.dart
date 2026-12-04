@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../core/config.dart';
+import '../core/widgets.dart' show AppScaffold;
 import '../events/repository.dart';
 import 'models.dart';
 import 'repository.dart';
@@ -407,8 +408,6 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
     final groupedLocations = ref.watch(groupedEventLocationsProvider);
 
-    final eventMarkers = _buildEventMarkers(groupedLocations);
-
     // Only display GPS state for the current user.
     final isCurrentUser =
         userId != null &&
@@ -416,169 +415,184 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         FirebaseAuth.instance.currentUser?.uid == userId;
 
     final currentLocation = isCurrentUser ? mapState.currentLocation : null;
+    final eventMarkers = isCurrentUser
+        ? _buildEventMarkers(groupedLocations)
+        : <Marker>[];
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Map'),
-        actions: [
-          // Fit all event locations
-          IconButton(
-            tooltip: 'Fit Event Locations',
-            onPressed: _mapReady && visibleLocations.isNotEmpty
-                ? _fitEventLocations
-                : null,
-            icon: const Icon(Icons.zoom_out_map),
-          ),
+    return AppScaffold(
+      title: 'Map',
+      actions: [
+        // Fit all event locations
+        IconButton(
+          tooltip: 'Fit Event Locations',
+          onPressed: _mapReady && visibleLocations.isNotEmpty
+              ? _fitEventLocations
+              : null,
+          icon: const Icon(Icons.zoom_out_map),
+        ),
 
-          // Refresh event locations
-          IconButton(
-            tooltip: 'Refresh Events',
-            onPressed: isCurrentUser && !mapState.isRefreshingEvents
-                ? _refreshEvents
-                : null,
-            icon: mapState.isRefreshingEvents
-                ? const SizedBox(
-                    width: 21,
-                    height: 21,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.refresh),
-          ),
-        ],
-      ),
+        // Refresh event locations
+        IconButton(
+          tooltip: 'Refresh Events',
+          onPressed: isCurrentUser && !mapState.isRefreshingEvents
+              ? _refreshEvents
+              : null,
+          icon: mapState.isRefreshingEvents
+              ? const SizedBox(
+                  width: 21,
+                  height: 21,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.refresh),
+        ),
+      ],
 
-      body: Stack(
-        children: [
-          // Existing OpenStreetMap implementation
-          FlutterMap(
-            mapController: _mapController,
-            options: MapOptions(
-              initialCenter: const LatLng(
-                MapConfig.initialLatitude,
-                MapConfig.initialLongitude,
-              ),
-              initialZoom: MapConfig.initialZoom,
-              minZoom: MapConfig.minZoom,
-              maxZoom: MapConfig.maxZoom,
-              onMapReady: () {
-                if (mounted) {
-                  setState(() {
-                    _mapReady = true;
-                  });
-                }
-              },
-            ),
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = constraints.maxHeight < 360;
+          return Stack(
             children: [
-              // OpenStreetMap tile layer
-              TileLayer(
-                urlTemplate: MapConfig.tileUrl,
-                userAgentPackageName: MapConfig.userAgentPackageName,
-                maxNativeZoom: 19,
+              // Existing OpenStreetMap implementation
+              FlutterMap(
+                mapController: _mapController,
+                options: MapOptions(
+                  initialCenter: const LatLng(
+                    MapConfig.initialLatitude,
+                    MapConfig.initialLongitude,
+                  ),
+                  initialZoom: MapConfig.initialZoom,
+                  minZoom: MapConfig.minZoom,
+                  maxZoom: MapConfig.maxZoom,
+                  onMapReady: () {
+                    if (mounted) {
+                      setState(() {
+                        _mapReady = true;
+                      });
+                    }
+                  },
+                ),
+                children: [
+                  // OpenStreetMap tile layer
+                  TileLayer(
+                    urlTemplate: MapConfig.tileUrl,
+                    userAgentPackageName: MapConfig.userAgentPackageName,
+                    maxNativeZoom: 19,
+                  ),
+
+                  // Current GPS location marker
+                  if (currentLocation != null)
+                    MarkerLayer(
+                      markers: [
+                        Marker(
+                          point: currentLocation.toLatLng(),
+                          width: 60,
+                          height: 60,
+                          child: _buildCurrentLocationMarker(),
+                        ),
+                      ],
+                    ),
+
+                  // Event and Appointment markers
+                  if (eventMarkers.isNotEmpty)
+                    MarkerLayer(markers: eventMarkers),
+                ],
               ),
 
-              // Current GPS location marker
-              if (currentLocation != null)
-                MarkerLayer(
-                  markers: [
-                    Marker(
-                      point: currentLocation.toLatLng(),
-                      width: 60,
-                      height: 60,
-                      child: _buildCurrentLocationMarker(),
+              // Event loading and status information
+              Positioned(
+                top: 12,
+                left: 12,
+                right: 76,
+                child: _buildEventStatus(
+                  mapState: mapState,
+                  userId: userId,
+                  visibleEventCount: visibleLocations.length,
+                ),
+              ),
+
+              // Existing map legend
+              Positioned(
+                top: compact ? 76 : 100,
+                left: 12,
+                child: const MapLegend(),
+              ),
+
+              // Existing zoom controls
+              Positioned(
+                top: 16,
+                right: 16,
+                child: Column(
+                  children: [
+                    FloatingActionButton.small(
+                      heroTag: 'mapZoomIn',
+                      tooltip: 'Zoom in',
+                      onPressed: _mapReady ? () => _changeZoom(1) : null,
+                      child: const Icon(Icons.add),
+                    ),
+                    const SizedBox(height: 8),
+                    FloatingActionButton.small(
+                      heroTag: 'mapZoomOut',
+                      tooltip: 'Zoom out',
+                      onPressed: _mapReady ? () => _changeZoom(-1) : null,
+                      child: const Icon(Icons.remove),
                     ),
                   ],
                 ),
+              ),
 
-              // Event and Appointment markers
-              if (eventMarkers.isNotEmpty) MarkerLayer(markers: eventMarkers),
+              // Existing OpenStreetMap attribution
+              Positioned(
+                right: 0,
+                bottom: 0,
+                child: SafeArea(
+                  top: false,
+                  left: false,
+                  right: false,
+                  child: ColoredBox(
+                    color: Colors.white,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 3,
+                      ),
+                      child: Text(
+                        MapConfig.attribution,
+                        style: const TextStyle(
+                          color: Colors.black87,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
+              // Existing GPS My Location button
+              Positioned(
+                right: 16,
+                bottom: 40,
+                child: SafeArea(
+                  top: false,
+                  child: FloatingActionButton(
+                    heroTag: 'mapCurrentLocation',
+                    tooltip: 'My Location',
+                    onPressed:
+                        _mapReady && isCurrentUser && !mapState.isLocating
+                        ? _getCurrentLocation
+                        : null,
+                    child: mapState.isLocating
+                        ? const SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: CircularProgressIndicator(strokeWidth: 3),
+                          )
+                        : const Icon(Icons.my_location),
+                  ),
+                ),
+              ),
             ],
-          ),
-
-          // Event loading and status information
-          Positioned(
-            top: 12,
-            left: 12,
-            right: 76,
-            child: _buildEventStatus(
-              mapState: mapState,
-              userId: userId,
-              visibleEventCount: visibleLocations.length,
-            ),
-          ),
-
-          // Existing map legend
-          const Positioned(top: 100, left: 12, child: MapLegend()),
-
-          // Existing zoom controls
-          Positioned(
-            top: 16,
-            right: 16,
-            child: Column(
-              children: [
-                FloatingActionButton.small(
-                  heroTag: 'mapZoomIn',
-                  tooltip: 'Zoom in',
-                  onPressed: _mapReady ? () => _changeZoom(1) : null,
-                  child: const Icon(Icons.add),
-                ),
-                const SizedBox(height: 8),
-                FloatingActionButton.small(
-                  heroTag: 'mapZoomOut',
-                  tooltip: 'Zoom out',
-                  onPressed: _mapReady ? () => _changeZoom(-1) : null,
-                  child: const Icon(Icons.remove),
-                ),
-              ],
-            ),
-          ),
-
-          // Existing OpenStreetMap attribution
-          Positioned(
-            right: 0,
-            bottom: 0,
-            child: SafeArea(
-              top: false,
-              left: false,
-              right: false,
-              child: ColoredBox(
-                color: Colors.white,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 3,
-                  ),
-                  child: Text(
-                    MapConfig.attribution,
-                    style: const TextStyle(color: Colors.black87, fontSize: 11),
-                  ),
-                ),
-              ),
-            ),
-          ),
-
-          // Existing GPS My Location button
-          Positioned(
-            right: 16,
-            bottom: 40,
-            child: SafeArea(
-              top: false,
-              child: FloatingActionButton(
-                heroTag: 'mapCurrentLocation',
-                tooltip: 'My Location',
-                onPressed: _mapReady && isCurrentUser && !mapState.isLocating
-                    ? _getCurrentLocation
-                    : null,
-                child: mapState.isLocating
-                    ? const SizedBox(
-                        width: 24,
-                        height: 24,
-                        child: CircularProgressIndicator(strokeWidth: 3),
-                      )
-                    : const Icon(Icons.my_location),
-              ),
-            ),
-          ),
-        ],
+          );
+        },
       ),
     );
   }

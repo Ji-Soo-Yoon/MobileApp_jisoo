@@ -6,6 +6,8 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
+import '../core/local_storage.dart';
+
 import 'models.dart';
 import 'services.dart';
 
@@ -20,6 +22,8 @@ class NotificationService {
       FlutterLocalNotificationsPlugin();
 
   final FirebaseAuth _auth = FirebaseAuth.instance;
+
+  final LocalStorage _localStorage = LocalStorage();
 
   bool _initialized = false;
 
@@ -72,6 +76,7 @@ class NotificationService {
     _queue = _queue.then((_) async {
       try {
         await initialize();
+
         await operation();
       } catch (error) {
         debugPrint('[Notification] Operation failed: $error');
@@ -79,6 +84,102 @@ class NotificationService {
     });
 
     return _queue;
+  }
+
+  // Check the current authenticated session.
+  bool _isCurrentUser(String userId) {
+    return _auth.currentUser?.uid == userId;
+  }
+
+  // Save or remove an individual cached reminder.
+  Future<void> _updateReminderCache(Event event) async {
+    if (!_isCurrentUser(event.userId)) {
+      return;
+    }
+
+    try {
+      final reminder = event.reminderTime;
+
+      if (reminder == null || !reminder.isAfter(DateTime.now())) {
+        await _localStorage.deleteCachedReminder(event.eventId);
+
+        return;
+      }
+
+      await _localStorage.cacheReminder(
+        eventId: event.eventId,
+        title: event.title,
+        reminderTime: reminder,
+      );
+
+      debugPrint('[ReminderCache] Saved: ${event.eventId}');
+    } catch (error) {
+      debugPrint('[ReminderCache] Update failed: $error');
+    }
+  }
+
+  // Remove a cached reminder.
+  Future<void> _removeReminderCache(String userId, String eventId) async {
+    if (!_isCurrentUser(userId)) {
+      return;
+    }
+
+    try {
+      await _localStorage.deleteCachedReminder(eventId);
+
+      debugPrint('[ReminderCache] Removed: $eventId');
+    } catch (error) {
+      debugPrint('[ReminderCache] Removal failed: $error');
+    }
+  }
+
+  // Reconcile the cache with locally stored events.
+  Future<void> _reconcileReminderCache(
+    String userId,
+    List<Event> validEvents,
+  ) async {
+    if (!_isCurrentUser(userId)) {
+      return;
+    }
+
+    try {
+      final cachedReminders = await _localStorage.getCachedReminders();
+
+      if (!_isCurrentUser(userId)) {
+        return;
+      }
+
+      final validIds = validEvents.map((event) => event.eventId).toSet();
+
+      // Remove obsolete cached reminders.
+      for (final row in cachedReminders) {
+        if (!_isCurrentUser(userId)) {
+          return;
+        }
+
+        final eventId = row['eventId'];
+
+        if (eventId is String && !validIds.contains(eventId)) {
+          await _localStorage.deleteCachedReminder(eventId);
+        }
+      }
+
+      // Save current valid reminders.
+      for (final event in validEvents) {
+        if (!_isCurrentUser(userId)) {
+          return;
+        }
+
+        await _updateReminderCache(event);
+      }
+
+      debugPrint(
+        '[ReminderCache] Reconciled '
+        '${validEvents.length} reminder(s).',
+      );
+    } catch (error) {
+      debugPrint('[ReminderCache] Reconciliation failed: $error');
+    }
   }
 
   // Generate a stable payload for each reminder.
@@ -125,7 +226,7 @@ class NotificationService {
 
     if (reminder == null ||
         !reminder.isAfter(DateTime.now()) ||
-        _auth.currentUser?.uid != event.userId) {
+        !_isCurrentUser(event.userId)) {
       return;
     }
 
@@ -151,7 +252,7 @@ class NotificationService {
     final exactAllowed =
         await android?.canScheduleExactNotifications() ?? false;
 
-    if (_auth.currentUser?.uid != event.userId) {
+    if (!_isCurrentUser(event.userId)) {
       return;
     }
 
@@ -176,7 +277,14 @@ class NotificationService {
   // Create or replace an event reminder.
   Future<void> scheduleEvent(Event event) {
     return _runSafely(() async {
-      if (_auth.currentUser?.uid != event.userId) {
+      if (!_isCurrentUser(event.userId)) {
+        return;
+      }
+
+      // Update the SQLite reminder cache.
+      await _updateReminderCache(event);
+
+      if (!_isCurrentUser(event.userId)) {
         return;
       }
 
@@ -187,6 +295,10 @@ class NotificationService {
       );
 
       for (final item in matching) {
+        if (!_isCurrentUser(event.userId)) {
+          return;
+        }
+
         await _plugin.cancel(item.id);
       }
 
@@ -199,13 +311,23 @@ class NotificationService {
   // Cancel an individual event reminder.
   Future<void> cancelEvent(String userId, String eventId) {
     return _runSafely(() async {
+      if (!_isCurrentUser(userId)) {
+        return;
+      }
+
       final pending = await _plugin.pendingNotificationRequests();
 
       for (final item in pending) {
+        if (!_isCurrentUser(userId)) {
+          return;
+        }
+
         if (_matchesEvent(item, userId, eventId)) {
           await _plugin.cancel(item.id);
         }
       }
+
+      await _removeReminderCache(userId, eventId);
 
       debugPrint('[Notification] Cancelled event: $eventId');
     });
@@ -214,13 +336,13 @@ class NotificationService {
   // Reconcile scheduled reminders with locally stored events.
   Future<void> restoreForUser(String userId) {
     return _runSafely(() async {
-      if (_auth.currentUser?.uid != userId) {
+      if (!_isCurrentUser(userId)) {
         return;
       }
 
       final events = await EventSyncService().getOfflineEvents(userId);
 
-      if (_auth.currentUser?.uid != userId) {
+      if (!_isCurrentUser(userId)) {
         return;
       }
 
@@ -233,6 +355,13 @@ class NotificationService {
           )
           .toList();
 
+      // Synchronize the SQLite reminder cache.
+      await _reconcileReminderCache(userId, validEvents);
+
+      if (!_isCurrentUser(userId)) {
+        return;
+      }
+
       final validPayloads = validEvents.map(_payload).toSet();
 
       final pending = await _plugin.pendingNotificationRequests();
@@ -241,6 +370,10 @@ class NotificationService {
 
       // Remove obsolete and duplicate reminders.
       for (final item in pending) {
+        if (!_isCurrentUser(userId)) {
+          return;
+        }
+
         final payload = item.payload;
 
         if (payload == null ||
@@ -254,7 +387,7 @@ class NotificationService {
 
       // Restore missing reminders.
       for (final event in validEvents) {
-        if (_auth.currentUser?.uid != userId) {
+        if (!_isCurrentUser(userId)) {
           return;
         }
 
